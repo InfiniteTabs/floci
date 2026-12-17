@@ -178,6 +178,26 @@ public final class DynamoDbTableNames {
         }
     }
 
+    /**
+     * The account every one of {@code inputs} names when each is a table ARN of the same account other than
+     * {@code callerAccount}, or null otherwise: a plain name is the caller's own table, and a mix of accounts or a
+     * malformed ARN is left for the checks that refuse it.
+     */
+    public static String soleOtherAccount(Collection<String> inputs, String callerAccount) {
+        String owner = null;
+        for (String input : inputs) {
+            if (input == null || !AwsArnUtils.looksLikeArn(input)) {
+                return null;
+            }
+            String account = accountOf(input, callerAccount);
+            if (!isAnotherAccount(account, callerAccount) || owner != null && !owner.equals(account)) {
+                return null;
+            }
+            owner = account;
+        }
+        return owner;
+    }
+
     public static boolean namesAnotherAccount(String input, String callerAccount) {
         return isAnotherAccount(accountOf(input, callerAccount), callerAccount);
     }

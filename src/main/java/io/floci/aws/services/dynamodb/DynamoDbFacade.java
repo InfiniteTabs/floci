@@ -37,6 +37,16 @@ public class DynamoDbFacade implements ResourceProvider {
         return new Scope(regionResolver.getAccountId(), region);
     }
 
+    /**
+     * The scope of the table {@code tableName} names in {@code region}: the account a table ARN names, which may be
+     * another account whose resource policy grants the caller, or the ambient request account for a plain name.
+     */
+    public Scope tableScope(String tableName, String region) {
+        String caller = regionResolver.getAccountId();
+        String owner = DynamoDbTableNames.soleOtherAccount(List.of(tableName), caller);
+        return new Scope(owner != null ? owner : caller, region);
+    }
+
     public DynamoDbItemAccess items() {
         return items;
     }
