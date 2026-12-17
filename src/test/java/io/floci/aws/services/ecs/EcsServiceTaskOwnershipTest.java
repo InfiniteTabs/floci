@@ -13,6 +13,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.stream.Stream;
 
 import static io.floci.aws.testing.EcsTaskWaits.awaitLastStatus;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -392,8 +393,11 @@ class EcsServiceTaskOwnershipTest {
                 "ListTasks is a read and must not create the default cluster as a side effect");
     }
 
+    /** The running tasks of every cluster, in both Regions: a listing sees its own Region's tasks only. */
     private static List<EcsTask> allTasks(EcsService service) {
-        return service.describeTasks(null, service.listTasks(null, null, null, null, REGION), REGION).stream()
+        return Stream.of(REGION, OTHER_REGION)
+                .flatMap(region -> service.describeTasks(null,
+                        service.listTasks(null, null, null, null, region), region).stream())
                 .filter(t -> "RUNNING".equals(t.getLastStatus()))
                 .toList();
     }

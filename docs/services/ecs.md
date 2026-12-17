@@ -284,6 +284,11 @@ cycles involving both volume inheritance and log routing are rejected before con
 | `GetTaskProtection` | Get current task protection state |
 | `ExecuteCommand` | Open an ECS Exec session into a container (see [ECS Exec](#ecs-exec)) |
 
+A task belongs to the account and Region that ran it. `DescribeTasks`, `ListTasks`, `StopTask`,
+`UpdateTaskProtection`, `GetTaskProtection` and `ExecuteCommand` see only the request's account's tasks in the
+request's Region: another account's task, named by ARN or by id, is answered as a task that does not exist, a
+`MISSING` failure for `DescribeTasks`, even in a cluster of the same name.
+
 ### Fargate
 
 A task definition that declares `FARGATE` in `requiresCompatibilities` is held to Fargate's rules
