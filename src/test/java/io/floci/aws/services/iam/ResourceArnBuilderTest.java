@@ -19,6 +19,7 @@ import io.floci.aws.services.cloudwatch.logs.model.Delivery;
 import io.floci.aws.services.configservice.AwsConfigService;
 import io.floci.aws.services.configservice.ConfigFixtures;
 import io.floci.aws.services.configservice.ConfigStoredResourceArns;
+import io.floci.aws.services.dynamodb.DynamoDbService;
 import io.floci.aws.services.dynamodb.DynamoDbStoredResourceArns;
 import io.floci.aws.services.dynamodb.DynamoDbStreamService;
 import io.floci.aws.services.dynamodb.backend.DynamoDbTableAccess;
@@ -1215,7 +1216,8 @@ class ResourceArnBuilderTest {
 
     /** The checks of a DynamoDB request checked by its parts, each statement parsed as DynamoDB parses it. */
     private List<RequestResources.Target> dynamoDbTargets(String operation) {
-        return reading(new DynamoDbStoredResourceArns(mock(DynamoDbTableAccess.class), mock(DynamoDbStreamService.class)))
+        return reading(new DynamoDbStoredResourceArns(mock(DynamoDbTableAccess.class), mock(DynamoDbStreamService.class),
+                mock(DynamoDbService.class)))
                 .targets("dynamodb", "dynamodb:" + operation, ctx, "us-east-1", ACCOUNT, "aws");
     }
 

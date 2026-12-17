@@ -1,5 +1,6 @@
 package io.floci.aws.services.dynamodb;
 
+import io.floci.aws.core.common.AwsArnUtils;
 import io.floci.aws.core.common.AwsException;
 import io.floci.aws.core.common.StoredResourceArns;
 import io.floci.aws.services.dynamodb.backend.DynamoDbTableAccess;
@@ -42,11 +43,40 @@ public class DynamoDbStoredResourceArns implements StoredResourceArns {
 
     private final DynamoDbTableAccess tables;
     private final DynamoDbStreamService streams;
+    private final DynamoDbService dynamoDb;
 
     @Inject
-    public DynamoDbStoredResourceArns(DynamoDbTableAccess tables, DynamoDbStreamService streams) {
+    public DynamoDbStoredResourceArns(DynamoDbTableAccess tables, DynamoDbStreamService streams,
+                                      DynamoDbService dynamoDb) {
         this.tables = tables;
         this.streams = streams;
+        this.dynamoDb = dynamoDb;
+    }
+
+    /**
+     * A table another account holds with a resource policy, or one of its indexes: an item call naming it by ARN
+     * acts on that account's table, never on the caller's table of that name, so it is checked on that ARN alone, by
+     * the table's policy beside the caller's identity policy, as AWS checks it. A table with no policy grants no other
+     * account anything, so it is checked as before, on the caller's table of that name too.
+     */
+    @Override
+    public boolean reachedInItsAccount(String arn, String accountId) {
+        if (!AwsArnUtils.isArnFor(arn, "dynamodb", "table")) {
+            return false;
+        }
+        AwsArnUtils.Arn parsed = AwsArnUtils.parse(arn);
+        String resource = parsed.resourceAfterType();
+        int slash = resource.indexOf('/');
+        if (parsed.accountId().isEmpty() || parsed.accountId().equals(accountId) || parsed.region().isEmpty()
+                || slash >= 0 && !resource.startsWith(resource.substring(0, slash) + "/index/")) {
+            return false;
+        }
+        try {
+            return dynamoDb.storedResourcePolicy(arn).filter(policy -> !policy.isBlank()).isPresent();
+        } catch (AwsException ignored) {
+            // An ARN DynamoDB would refuse names no table.
+            return false;
+        }
     }
 
     @Override
