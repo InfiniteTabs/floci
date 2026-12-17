@@ -20,8 +20,10 @@ import java.util.Optional;
  * keys the request's connection gives it, as {@link IamEnforcementFilter} adds them to every check from the generated
  * global condition keys table: the caller's address as {@code aws:SourceIp} among them. On an {@code AWS_IAM} method
  * the signing caller's own policies and the API's decide together, as for any resource of the caller's account or
- * another's; a method that authenticates nobody is called by an anonymous principal, which only the API's policy can
- * allow. An API without a policy checks nothing here, and nothing is checked with IAM enforcement off.
+ * another's, and on an API without a policy the caller's own policies decide alone; a method that authenticates nobody
+ * is called by an anonymous principal, which only the API's policy can allow, so an API without one checks nothing
+ * there. An HTTP API's {@code AWS_IAM} route is checked the same way ({@link #httpApiRefusal}). Nothing is checked
+ * with IAM enforcement off.
  *
  * <p>A refusal is worded as API Gateway words it: the caller, the action and the method's ARN with all but the last
  * four digits of its account masked, then the policy type that refused it.
@@ -57,18 +59,35 @@ public class ExecuteApiResourcePolicy {
         }
         AwsArnUtils.Arn method = AwsArnUtils.parse(methodArn);
         String apiId = method.resource().split("/", 2)[0];
+        if (verifiedCaller != null) {
+            return signedCallerRefusal(method, methodArn, verifiedCaller);
+        }
         if (apiGatewayService.findRestApiPolicy(method.accountId(), method.region(), apiId).isEmpty()) {
             return null;
         }
-        if (verifiedCaller == null) {
-            ResourcePolicyDecision decision = iamEnforcement.anonymousCallerDecision(INVOKE, methodArn, Map.of());
-            if (decision == ResourcePolicyDecision.ALLOW) {
-                return null;
-            }
-            return AccessDeniedMessages.notAuthorized(ANONYMOUS, INVOKE, masked(method),
-                    decision == ResourcePolicyDecision.EXPLICIT_DENY ? PolicyType.RESOURCE_BASED_POLICY.explicitDeny()
-                            : PolicyType.RESOURCE_BASED_POLICY.noAllow(INVOKE));
+        ResourcePolicyDecision decision = iamEnforcement.anonymousCallerDecision(INVOKE, methodArn, Map.of());
+        if (decision == ResourcePolicyDecision.ALLOW) {
+            return null;
         }
+        return AccessDeniedMessages.notAuthorized(ANONYMOUS, INVOKE, masked(method),
+                decision == ResourcePolicyDecision.EXPLICIT_DENY ? PolicyType.RESOURCE_BASED_POLICY.explicitDeny()
+                        : PolicyType.RESOURCE_BASED_POLICY.noAllow(INVOKE));
+    }
+
+    /**
+     * The message the call of an HTTP API's {@code AWS_IAM} route at {@code routeArn} is refused with, or null when it
+     * may run: {@code execute-api:Invoke} on the route's ARN, which names the stage, the request's verb and its path,
+     * decided by the signing caller's own policies, an HTTP API holding no resource policy. {@code verifiedCaller} is
+     * the credential the route's signature check verified, worded as for {@link #refusal}.
+     */
+    public String httpApiRefusal(String routeArn, String verifiedCaller) {
+        if (!iamEnforcement.enforces()) {
+            return null;
+        }
+        return signedCallerRefusal(AwsArnUtils.parse(routeArn), routeArn, verifiedCaller);
+    }
+
+    private String signedCallerRefusal(AwsArnUtils.Arn method, String methodArn, String verifiedCaller) {
         Optional<CallerRefusal> refused;
         try {
             refused = iamEnforcement.signedCallerRefusal(verifiedCaller, INVOKE, methodArn, Map.of());
@@ -76,7 +95,8 @@ public class ExecuteApiResourcePolicy {
             if (e.getHttpStatus() >= 500) {
                 throw e;
             }
-            LOG.debugv("REST API {0} could not check the caller of {1}: {2}", apiId, methodArn, e.getErrorCode());
+            LOG.debugv("API {0} could not check the caller of {1}: {2}", method.resource().split("/", 2)[0],
+                    methodArn, e.getErrorCode());
             return e.getMessage();
         }
         return refused.map(refusal -> AccessDeniedMessages.notAuthorized(refusal.callerArn(), INVOKE, masked(method),

@@ -483,9 +483,10 @@ handling; a hand-rolled signer must include it.
 > [!NOTE]
 > By default Floci authenticates the caller but does not authorize the call: it does not evaluate
 > `execute-api:Invoke` against the caller's IAM policies or a resource policy, so any validly
-> signed, known caller is let through. With IAM enforcement on, a REST API that has a resource
-> policy does authorize the call, see [Resource policies](#resource-policies); an API without
-> one, and every HTTP API, still lets any validly signed, known caller through.
+> signed, known caller is let through. With IAM enforcement on, the call is authorized as well: a
+> REST API's `AWS_IAM` method by the caller's own policies and the API's resource policy, see
+> [Resource policies](#resource-policies), and an HTTP API's `AWS_IAM` route by the caller's own
+> policies, see [HTTP API IAM authorization](#http-api-iam-authorization).
 > `principalOrgId` and `cognitoIdentity` are always null -
 > Organizations membership and identity-pool federation are not modelled.
 
@@ -503,7 +504,7 @@ Who the caller is depends on the method's `authorizationType`:
 
 | Method | Caller | What has to allow the call |
 |---|---|---|
-| `AWS_IAM` | The signing IAM user, role session or account root, checked once the signature has been verified | The caller's own policies or the API's policy within the API's account, both across accounts. An explicit `Deny` in either refuses |
+| `AWS_IAM` | The signing IAM user, role session or account root, checked once the signature has been verified | The caller's own policies or the API's policy within the API's account, both across accounts. An explicit `Deny` in either refuses. On an API without a policy, the caller's own policies alone, so a caller of another account is refused |
 | `NONE` | Anonymous, even when the request is signed | The API's policy alone, through a statement whose `Principal` is `"*"` |
 | `CUSTOM`, `COGNITO_USER_POOLS` | Not checked against the policy | The authorizer decides |
 
@@ -539,9 +540,19 @@ measured on AWS. An `ACCESS_DENIED` (or `DEFAULT_4XX`) [gateway response](#gatew
 shapes the answer, with the message as `$context.error.messageString`. A request that fails
 authentication on an `AWS_IAM` method is answered as before, ahead of the policy.
 
-Not evaluated: an API without a policy, where any validly signed, known caller reaches an
-`AWS_IAM` method whatever its own policies say; HTTP and WebSocket APIs; and every call while IAM
-enforcement is off. Not emulated for a private API, whose policy is otherwise evaluated: private
+Not evaluated: a `NONE` method of an API without a policy, which anyone may call; WebSocket APIs;
+and every call while IAM enforcement is off.
+
+### HTTP API IAM authorization {#http-api-iam-authorization}
+
+With [IAM enforcement](iam.md#iam-enforcement-mode) on, an HTTP API route whose `authorizationType`
+is `AWS_IAM` checks `execute-api:Invoke` on the route's ARN,
+`arn:aws:execute-api:<region>:<account>:<api-id>/<stage>/<VERB>/<path>`, once the signature has
+been verified. HTTP APIs hold no resource policy, so the signing caller's own policies decide: a
+caller of the API's account needs an `Allow`, an explicit `Deny` refuses, and a caller of another
+account is refused, as on AWS, where it has to assume a role of the API's account. A refused call
+is answered with `403` and `{"message":"Forbidden"}`, the answer a failed signature gets, before
+the integration runs. Not emulated for a private API, whose policy is otherwise evaluated: private
 endpoint networking and the `aws:SourceVpc` and `aws:SourceVpce` condition keys that come with it.
 The local-dev `test` access key is not checked, as elsewhere under enforcement.
 

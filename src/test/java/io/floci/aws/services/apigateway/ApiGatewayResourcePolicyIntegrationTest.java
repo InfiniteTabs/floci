@@ -252,12 +252,24 @@ class ApiGatewayResourcePolicyIntegrationTest {
         signedGet(apiId, "x", session(roleA)).statusCode(200);
     }
 
+    /**
+     * Without a policy the signing caller's own policies decide an AWS_IAM method alone, as for any resource of the
+     * caller's account, and a method that authenticates nobody checks no one.
+     */
     @Test
-    void anApiWithoutAPolicyChecksNoCaller() throws Exception {
+    void anApiWithoutAPolicyLeavesTheIamMethodToTheCallersOwnPolicies() throws Exception {
         String roleB = role("policy-role-b", NO_EXECUTE_API_GRANT);
+        String roleC = role("policy-role-c", INVOKE_ANYTHING);
         String apiId = api(null);
 
-        signedGet(apiId, "x", session(roleB)).statusCode(200).body("reached", equalTo("integration"));
+        signedGet(apiId, "x", session(roleC)).statusCode(200).body("reached", equalTo("integration"));
+        signedGet(apiId, "x", session(roleB))
+                .statusCode(403)
+                .header("x-amzn-ErrorType", "AccessDeniedException")
+                .body("Message", equalTo("User: arn:aws:sts::" + ACCOUNT + ":assumed-role/" + roleName(roleB)
+                        + "/" + SESSION + " is not authorized to perform: execute-api:Invoke on resource: "
+                        + maskedMethodArn(apiId, "GET", "x")
+                        + " because no identity-based policy allows the execute-api:Invoke action"));
         given().when().get(executePath(apiId, "open")).then()
                 .statusCode(200).body("reached", equalTo("integration"));
         given().when().get(executePath(apiId, "x")).then()
