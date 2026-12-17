@@ -2349,7 +2349,8 @@ public class EcsService implements ContainerTeardown, ResourceProvider, Resettab
     }
 
     public EcsTask stopTask(String clusterRef, String taskRef, String reason, String region) {
-        return stopTask(clusterRef, taskRef, reason, STOP_CODE_USER_INITIATED, region);
+        EcsTask task = resolveTaskOrThrow(taskRef, region);
+        return stopTask(clusterRef, task.getTaskArn(), reason, STOP_CODE_USER_INITIATED, region);
     }
 
     /**
@@ -2358,7 +2359,11 @@ public class EcsService implements ContainerTeardown, ResourceProvider, Resettab
      *                 {@code ServiceSchedulerInitiated}.
      */
     private EcsTask stopTask(String clusterRef, String taskRef, String reason, String stopCode, String region) {
-        EcsTask task = resolveTaskOrThrow(taskRef, region);
+        // The reconciler and a launch stop a task they already hold by its ARN, in any account.
+        EcsTask task = tasks.get(taskRef);
+        if (task == null) {
+            throw new AwsException("InvalidParameterException", "Task not found: " + taskRef, 400);
+        }
         while (true) {
             CompletableFuture<Void> running;
             synchronized (task) {
@@ -2993,7 +2998,9 @@ public class EcsService implements ContainerTeardown, ResourceProvider, Resettab
         LaunchType launchType = request.getLaunchType();
         String containerInstance = request.getContainerInstance();
 
+        String requestTasks = requestTaskArnPrefix(region);
         List<String> matching = tasks.values().stream()
+                .filter(t -> t.getTaskArn().startsWith(requestTasks))
                 .filter(t -> clusterArn == null || t.getClusterArn().equals(clusterArn))
                 .filter(t -> family == null || t.getTaskDefinitionArn().contains("/" + family + ":"))
                 .filter(t -> desiredStatus.equals(t.getDesiredStatus()))
@@ -7035,12 +7042,25 @@ public class EcsService implements ContainerTeardown, ResourceProvider, Resettab
         return td;
     }
 
+    /**
+     * The task a request names by its ARN or id, among the tasks of the request's account in {@code region}: the task
+     * store holds every account's tasks, and ECS answers a reference to another account's or Region's task as one to
+     * a task that does not exist.
+     */
     private EcsTask resolveTask(String ref, String region) {
+        String requestTasks = requestTaskArnPrefix(region);
         EcsTask task = tasks.get(ref);
-        if (task != null) { return task; }
+        if (task != null) {
+            return task.getTaskArn().startsWith(requestTasks) ? task : null;
+        }
         return tasks.values().stream()
-                .filter(t -> t.getTaskArn().endsWith("/" + ref))
+                .filter(t -> t.getTaskArn().startsWith(requestTasks) && t.getTaskArn().endsWith("/" + ref))
                 .findFirst().orElse(null);
+    }
+
+    /** What the ARN of every task of the request's account in {@code region} starts with. */
+    private String requestTaskArnPrefix(String region) {
+        return regionResolver.buildArn("ecs", region, "task/");
     }
 
     private EcsTask resolveTaskOrThrow(String ref, String region) {
