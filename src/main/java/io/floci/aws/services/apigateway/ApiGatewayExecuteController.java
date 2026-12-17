@@ -3099,6 +3099,13 @@ public class ApiGatewayExecuteController {
                 return httpApiIamRejection(iamResult);
             }
             iamIdentity = iamResult.identity();
+            String refusal = resourcePolicy == null ? null : resourcePolicy.httpApiRefusal(
+                    buildMethodArn(region, apiId, stageName, httpMethod, path),
+                    AccountResolver.SIGV4_SCHEME + " Credential=" + iamResult.credential());
+            if (refusal != null) {
+                LOG.debugv("execute-api AWS_IAM refused an HTTP API request: {0}", refusal);
+                return Response.status(403).entity(jsonMessage("Forbidden")).type(MediaType.APPLICATION_JSON).build();
+            }
         }
 
         Map<String, String> jwtClaims = null;

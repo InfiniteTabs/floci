@@ -125,13 +125,29 @@ class ExecuteApiResourcePolicyTest {
     }
 
     @Test
-    void anApiWithoutAPolicyRefusesNobody() {
+    void anApiWithoutAPolicyLeavesTheSignedCallerToItsOwnPoliciesAndChecksNoAnonymousOne() {
         when(apiGatewayService.findRestApiPolicy(ACCOUNT, REGION, API)).thenReturn(Optional.empty());
+        when(enforcement.signedCallerRefusal(VERIFIED_CALLER, INVOKE, METHOD_ARN, Map.of()))
+                .thenReturn(Optional.empty());
 
         assertNull(refusal(VERIFIED_CALLER));
         assertNull(refusal(null));
-        verify(enforcement, never()).signedCallerRefusal(any(), any(), any(), any());
+        verify(enforcement, times(1)).signedCallerRefusal(VERIFIED_CALLER, INVOKE, METHOD_ARN, Map.of());
         verify(enforcement, never()).anonymousCallerDecision(any(), any(), any());
+    }
+
+    @Test
+    void anHttpApiRouteIsCheckedOnTheSignedCallersOwnPolicies() {
+        when(enforcement.signedCallerRefusal(VERIFIED_CALLER, INVOKE, METHOD_ARN, Map.of()))
+                .thenReturn(Optional.empty());
+
+        assertNull(resourcePolicy.httpApiRefusal(METHOD_ARN, VERIFIED_CALLER));
+        verify(enforcement, times(1)).signedCallerRefusal(VERIFIED_CALLER, INVOKE, METHOD_ARN, Map.of());
+        verify(apiGatewayService, never()).findRestApiPolicy(any(), any(), any());
+
+        when(enforcement.enforces()).thenReturn(false);
+        assertNull(resourcePolicy.httpApiRefusal(METHOD_ARN, VERIFIED_CALLER));
+        verify(enforcement, times(1)).signedCallerRefusal(any(), any(), any(), any());
     }
 
     @Test
