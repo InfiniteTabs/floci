@@ -2822,6 +2822,11 @@ public class KmsService implements ResourceProvider {
         }
     }
 
+    /** Whether the account and Region of the key ARN {@code keyArn} hold the key it names, whoever is calling. */
+    public boolean holdsKey(String keyArn) {
+        return keyAt(keyArn).isPresent();
+    }
+
     /** The key a key ARN names, read in the account and Region of the ARN, whoever is calling. */
     private Optional<KmsKey> keyAt(String keyArn) {
         if (!AwsArnUtils.isArnFor(keyArn, "kms")) {

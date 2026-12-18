@@ -1,5 +1,6 @@
 package io.floci.aws.services.kms;
 
+import io.floci.aws.config.EmulatorConfig;
 import io.floci.aws.core.common.AwsArnUtils;
 import io.floci.aws.core.common.AwsErrorResponse;
 import io.floci.aws.core.common.AwsException;
@@ -8,6 +9,7 @@ import io.floci.aws.core.common.ElapsedConditionKeys;
 import io.floci.aws.core.common.JsonBooleanCoercion;
 import io.floci.aws.core.common.JsonNodes;
 import io.floci.aws.core.common.RegionResolver;
+import io.floci.aws.core.common.RequestContext;
 import io.floci.aws.core.common.ReservedTags;
 import io.floci.aws.core.common.SmithyValidationErrors;
 import io.floci.aws.core.common.VendoredPatterns;
@@ -28,21 +30,49 @@ import tools.jackson.databind.node.ObjectNode;
 import java.util.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 import static io.floci.aws.core.common.ReservedTags.rejectUnknownReservedTags;
 
 @ApplicationScoped
 public class KmsJsonHandler {
 
+    /**
+     * The calls another account may make on a key its key policy grants it, naming the key by its key or alias ARN in
+     * {@code KeyId}, as AWS lists them for cross-account use: the cryptographic operations, DescribeKey,
+     * GetKeyRotationStatus and the grant calls. The key's other calls stay with its owner. ReEncrypt, which names two
+     * keys, is not among them. An alias ARN only works where the operation takes an alias at all: GetKeyRotationStatus
+     * and the grant calls refuse one in {@link KmsService#refuseAliases}, whichever account it names, as AWS does.
+     */
+    private static final Set<String> CALLS_REACHING_ANOTHER_ACCOUNT = Set.of("Encrypt", "Decrypt",
+            "GenerateDataKey", "GenerateDataKeyWithoutPlaintext", "GenerateDataKeyPair",
+            "GenerateDataKeyPairWithoutPlaintext", "GenerateMac", "VerifyMac", "Sign", "Verify", "GetPublicKey",
+            "DescribeKey", "GetKeyRotationStatus", "CreateGrant", "ListGrants", "RevokeGrant", "RetireGrant");
+
     private final KmsService service;
     private final ObjectMapper objectMapper;
     private final RegionResolver regionResolver;
+    private final RequestContext requestContext;
+    private final BooleanSupplier iamEnforced;
 
     @Inject
+    public KmsJsonHandler(KmsService service, ObjectMapper objectMapper, RegionResolver regionResolver,
+                          RequestContext requestContext, EmulatorConfig config) {
+        this(service, objectMapper, regionResolver, requestContext,
+                () -> config.services().iam().enforcementEnabled());
+    }
+
     public KmsJsonHandler(KmsService service, ObjectMapper objectMapper, RegionResolver regionResolver) {
+        this(service, objectMapper, regionResolver, null, () -> false);
+    }
+
+    KmsJsonHandler(KmsService service, ObjectMapper objectMapper, RegionResolver regionResolver,
+                   RequestContext requestContext, BooleanSupplier iamEnforced) {
         this.service = service;
         this.objectMapper = objectMapper;
         this.regionResolver = regionResolver;
+        this.requestContext = requestContext;
+        this.iamEnforced = iamEnforced;
     }
 
     /**
@@ -54,8 +84,37 @@ public class KmsJsonHandler {
      * change anything, and the others in place of their result, recording no use of a key ({@link #used}). Before
      * the operation runs, each key identifier member its request requires is checked, and a key member KMS refuses
      * an alias in is refused one ({@link KmsService#refuseAliases}).
+     *
+     * <p>With IAM enforcement on, a call another account may make ({@link #CALLS_REACHING_ANOTHER_ACCOUNT}) that names
+     * another account's key by ARN acts on that account's key, as AWS serves it once the key policy and the caller's
+     * identity policy both allow it: {@code IamEnforcementFilter} has refused the call already if either does not.
+     * With enforcement off nothing was checked, so another account's key stays out of reach.
      */
     public Response handle(String action, JsonNode request, String region) {
+        String owner = keyOwnerElsewhere(action, request);
+        return owner == null
+                ? dispatch(action, request, region)
+                : requestContext.asAccount(owner, () -> dispatch(action, request, region));
+    }
+
+    /**
+     * The account of the key a call another account may make names by its ARN, when that is not the caller's and IAM
+     * enforcement checked the call on it; null otherwise.
+     */
+    private String keyOwnerElsewhere(String action, JsonNode request) {
+        if (requestContext == null || request == null || !CALLS_REACHING_ANOTHER_ACCOUNT.contains(action)
+                || !iamEnforced.getAsBoolean()) {
+            return null;
+        }
+        String keyId = JsonNodes.asText(request.path("KeyId"), null);
+        if (keyId == null || !AwsArnUtils.isArnFor(keyId, "kms")) {
+            return null;
+        }
+        String account = AwsArnUtils.parse(keyId).accountId();
+        return account == null || account.isBlank() || account.equals(regionResolver.getAccountId()) ? null : account;
+    }
+
+    private Response dispatch(String action, JsonNode request, String region) {
         for (String member : KmsRequestShapes.booleanMembers(action)) {
             booleanMember(request, member);
         }

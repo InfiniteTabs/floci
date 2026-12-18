@@ -1,5 +1,6 @@
 package io.floci.aws.services.kms;
 
+import io.floci.aws.core.common.AwsArnUtils;
 import io.floci.aws.core.common.RegionResolver;
 import io.floci.aws.core.common.StoredResourceArns;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -45,6 +46,22 @@ public class KmsStoredResourceArns implements StoredResourceArns {
         return "key".equals(type) && names.size() == 1
                 ? kms.findKeyArnOfAccount(names.getFirst(), account, region)
                 : Optional.empty();
+    }
+
+    /**
+     * Another account's key, which a call another account may make on it names by its ARN: KMS acts on that
+     * account's key ({@link KmsJsonHandler}), never on the caller's key of that id, so the call is checked on that ARN
+     * alone, by the key policy beside the caller's identity policy, as AWS checks it. Every key has a key policy; one
+     * that names no other account grants it nothing. False for a key that account does not hold, and for an alias.
+     */
+    @Override
+    public boolean reachedInItsAccount(String arn, String accountId) {
+        if (!AwsArnUtils.isArnFor(arn, "kms")) {
+            return false;
+        }
+        AwsArnUtils.Arn parsed = AwsArnUtils.parse(arn);
+        return !parsed.accountId().isEmpty() && !parsed.accountId().equals(accountId) && !parsed.region().isEmpty()
+                && parsed.resource().startsWith("key/") && kms.holdsKey(arn);
     }
 
     /** Whether KMS uses the key for a request another service forwards: enabled, not disabled or pending deletion. */
