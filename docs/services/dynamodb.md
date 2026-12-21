@@ -22,7 +22,18 @@ measurement, the one thing the generated table of request resources states by ha
 With IAM enforcement enabled, every DynamoDB request is checked as AWS checks it, read from the generated
 tables like other services' requests. A request is checked on the table, index, stream, backup, export,
 import or global table it names, by name or ARN. A table ARN is checked as given and as the caller's own
-table of that name, the one DynamoDB acts on.
+table of that name, the one DynamoDB acts on, unless it names a table another account holds.
+
+### Cross-account access
+
+A table's [resource-based policy](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/rbac-cross-account-access.html)
+can grant principals of another account. With IAM enforcement enabled, an item call that names such a table, or
+one of its indexes, by ARN (`GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, `Query`, `Scan`, `BatchGetItem`,
+`BatchWriteItem`, `TransactGetItems` and `TransactWriteItems`) is checked on that ARN alone, and both the table's
+policy and the caller's identity policy have to allow it, as on AWS. The call then acts on the owner's table. A
+request mixing tables of several accounts is refused as before, and the table's other calls (`DescribeTable`,
+`UpdateTable` and the rest) stay with its owner. With enforcement disabled no policy is evaluated, so another
+account's table stays out of reach.
 
 - `BatchGetItem` and `BatchWriteItem` are checked on every table their `RequestItems` keys.
 - Each item of a `TransactWriteItems` or `TransactGetItems` is checked on its own table as the action the
@@ -334,8 +345,9 @@ key `floci000000000000` and region `eu-west-1`.
 
 Table, index and stream ARNs in replies are public ARNs for the caller's account and region, such
 as `arn:aws:dynamodb:eu-west-1:000000000000:table/Users`. Floci rewrites the `ddblocal` ARNs that
-DynamoDB Local returns. Stream records carry the caller's region. An ARN for another account or
-region is rejected.
+DynamoDB Local returns. Stream records carry the caller's region. An ARN for another region is
+rejected, and so is one for another account unless its resource policy grants the call
+([Cross-account access](#cross-account-access)).
 
 ### What Floci adds
 

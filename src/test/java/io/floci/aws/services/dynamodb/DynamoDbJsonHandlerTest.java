@@ -91,6 +91,61 @@ class DynamoDbJsonHandlerTest {
         assertEquals(1, calls.size());
     }
 
+    @Test
+    void anItemCallOnAnotherAccountsTableActsInThatAccountWithIamEnforced() throws Exception {
+        List<Call> calls = new ArrayList<>();
+        DynamoDbJsonHandler handler = handlerRecording(calls, true);
+        String other = "arn:aws:dynamodb:us-east-1:111111111111:table/orders";
+
+        handler.handleApiRequest("PutItem", json("{\"TableName\":\"" + other + "\",\"Item\":{}}"), null);
+        handler.handleApiRequest("Query", json("{\"TableName\":\"" + other + "\"}"), null);
+        handler.handleApiRequest("BatchGetItem", json("{\"RequestItems\":{\"" + other + "\":{}}}"), null);
+        handler.handleApiRequest("BatchWriteItem", json("{\"RequestItems\":{\"" + other + "\":[]}}"), null);
+        handler.handleApiRequest("TransactWriteItems", json("{\"TransactItems\":[{\"Put\":{\"TableName\":\""
+                + other + "\"}},{\"ConditionCheck\":{\"TableName\":\"" + other + "\"}}]}"), null);
+
+        assertEquals(5, calls.size());
+        calls.forEach(call -> assertEquals("111111111111", call.scope().accountId()));
+    }
+
+    @Test
+    void anItemCallOnAnotherAccountsTableStaysInTheCallersAccountWithoutIamEnforcement() throws Exception {
+        List<Call> calls = new ArrayList<>();
+        DynamoDbJsonHandler handler = handlerRecording(calls, false);
+
+        handler.handleApiRequest("GetItem",
+                json("{\"TableName\":\"arn:aws:dynamodb:us-east-1:111111111111:table/orders\"}"), null);
+        AwsException denied = assertThrows(AwsException.class, () -> handler.handleApiRequest("BatchWriteItem",
+                json("{\"RequestItems\":{\"arn:aws:dynamodb:us-east-1:111111111111:table/orders\":[]}}"), null));
+
+        assertEquals("AccessDeniedException", denied.getErrorCode());
+        assertEquals(List.of("000000000000"), calls.stream().map(call -> call.scope().accountId()).toList());
+    }
+
+    @Test
+    void aManagementCallOrAMixOfAccountsStaysInTheCallersAccountWithIamEnforced() throws Exception {
+        List<Call> calls = new ArrayList<>();
+        DynamoDbJsonHandler handler = handlerRecording(calls, true);
+        String other = "arn:aws:dynamodb:us-east-1:111111111111:table/orders";
+
+        assertThrows(AwsException.class,
+                () -> handler.handleApiRequest("DescribeTable", json("{\"TableName\":\"" + other + "\"}"), null));
+        AwsException mixed = assertThrows(AwsException.class, () -> handler.handleApiRequest("BatchWriteItem",
+                json("{\"RequestItems\":{\"orders\":[],\"" + other + "\":[]}}"), null));
+        handler.handleApiRequest("TransactGetItems", json("{\"TransactItems\":[{\"Get\":{\"TableName\":\"" + other
+                + "\"}},{\"Get\":{\"TableName\":\"orders\"}}]}"), null);
+
+        assertEquals("ValidationException", mixed.getErrorCode());
+        assertEquals(List.of("000000000000"), calls.stream().map(call -> call.scope().accountId()).toList());
+    }
+
+    private static DynamoDbJsonHandler handlerRecording(List<Call> calls, boolean iamEnforced) {
+        return new DynamoDbJsonHandler(call -> {
+            calls.add(call);
+            return new Reply(200, MAPPER.createObjectNode(), Map.of());
+        }, new RegionResolver("us-east-1", "000000000000"), () -> iamEnforced);
+    }
+
     private static DynamoDbJsonHandler handlerRecording(List<Call> calls) {
         return new DynamoDbJsonHandler(call -> {
             calls.add(call);

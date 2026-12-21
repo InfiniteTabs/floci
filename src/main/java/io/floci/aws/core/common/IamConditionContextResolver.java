@@ -2960,7 +2960,8 @@ public class IamConditionContextResolver {
             return null;
         }
         DynamoDbFacade dynamoDb = dynamoDbFacade.get();
-        return dynamoDb.tables().findTable(dynamoDb.scope(region), tableName).orElse(null);
+        // A table ARN of another account is that account's table, which its resource policy may let the caller reach.
+        return dynamoDb.tables().findTable(dynamoDb.tableScope(tableName, region), tableName).orElse(null);
     }
 
     /**

@@ -478,7 +478,7 @@ public class AwsJsonCborController {
                         yield dynamoDbStreamsJsonHandler.handle(action, request, region);
                     }
                     DynamoDbRequestShapes.check(action, request);
-                    yield dynamoDbJsonHandler.handle(action, request, region);
+                    yield dynamoDbJsonHandler.handleApiRequest(action, request, region);
                 }
                 case "sqs" -> sqsJsonHandler.handle(action, request, region);
                 case "sns" -> snsJsonHandler.handle(action, request, region);
